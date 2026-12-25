@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 // Riconoscimento del parlante (speaker identification), offline via sherpa-onnx.
 // Usa lo stesso db (~/.local/share/assistente-rs/speaker-id/speakers.json) del
 // progetto standalone speaker-id: le voci registrate con quel tool sono già

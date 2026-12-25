@@ -1,14 +1,15 @@
 [package]
+license = "GPL-3.0-or-later"
 name = "assistente-rs"
 version = "2.4.0"
 edition = "2021"
-authors = ["Masiero Riccardo <tecnomas.engineering@gmail.com>"]
+authors = ["TecnoMas Engineering <tecnomas.engineering@gmail.com>"]
 description = "Assistente vocale Italiano - cross platform "
 
 [package.metadata.deb]
 maintainer = "Masiero Riccardo <tecnomas.engineering@gmail.com>"
 copyright = "2026 Riccardo Masiero"
-license-file = ["LICENSE", "4"]
+license-file = ["LICENSE", "0"]
 depends = "$auto"
 section = "utils"
 priority = "optional"

@@ -20,3 +20,10 @@ Uno degli aspetti principali di assistente-rs è la possibilità di funzionare s
 Il progetto è pensato come un assistente realmente integrato nel sistema operativo, non come un semplice chatbot: l'obiettivo è poter **controllare il computer con la voce**, mantenendo allo stesso tempo la possibilità di operare localmente e senza dipendere necessariamente da servizi cloud.
 
 assistente-rs è un progetto in continua evoluzione, sviluppato per aggiungere progressivamente nuove funzionalità e rendere sempre più naturale l'interazione vocale con il computer.
+
+## Licenza
+
+Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
+Distribuito sotto licenza GNU GPL v3.0 o successiva. Vedi [LICENSE](LICENSE).
+Le versioni pubblicate in precedenza sotto licenza MIT restano disponibili con quella licenza.

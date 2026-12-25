@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 use crate::audio_filter;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};

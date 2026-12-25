@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 //Assistente vocale in italiano - conversione in linguaggio RUST
 //2026 - Masiero Riccardo - tecnomas.engineering@gmail.com
 

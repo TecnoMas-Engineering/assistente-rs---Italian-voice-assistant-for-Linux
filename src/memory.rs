@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 // src/memory.rs
 //
 // Memoria persistente dell'assistente: salva informazioni apprese durante

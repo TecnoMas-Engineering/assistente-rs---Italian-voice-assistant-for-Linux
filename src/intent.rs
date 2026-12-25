@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 use crate::{memory, radio, speaker_id, system, tts};
 use regex::Regex;
 use serde_json::Value;

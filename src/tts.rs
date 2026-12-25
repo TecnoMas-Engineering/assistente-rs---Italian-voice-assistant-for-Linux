@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 TecnoMas Engineering (Riccardo Masiero)
+
 use anyhow::Result;
 use rodio::{Decoder, OutputStream, Sink};
 use std::io::Cursor;
