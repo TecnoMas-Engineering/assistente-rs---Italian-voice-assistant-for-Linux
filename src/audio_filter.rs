@@ -20,8 +20,8 @@ fn aec_device_cell() -> &'static Mutex<Option<cpal::Device>> {
 
 fn aec_exists() -> bool {
     let output = Command::new("pactl")
-    .args(["list", "short", "sources"])
-    .output();
+        .args(["list", "short", "sources"])
+        .output();
 
     match output {
         Ok(out) => String::from_utf8_lossy(&out.stdout).contains("assistente_aec"),
@@ -35,10 +35,10 @@ fn aec_exists() -> bool {
 
 fn run_pactl(args: &[&str]) {
     let _ = Command::new("pactl")
-    .args(args)
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::null())
-    .status();
+        .args(args)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 pub fn init_audio_filter() {
@@ -74,7 +74,9 @@ pub fn init_audio_filter() {
             let nome = d.name().unwrap_or_else(|_| "?".to_string());
             println!("🎤 Linux AEC attivo: {}", nome);
         }
-        None => println!("AEC Linux non disponibile: nessun device 'pulse' trovato, uso default di sistema"),
+        None => println!(
+            "AEC Linux non disponibile: nessun device 'pulse' trovato, uso default di sistema"
+        ),
     }
 
     if let Ok(mut cell) = aec_device_cell().lock() {
@@ -87,8 +89,8 @@ pub fn init_audio_filter() {
 /// e cancellate dal microfono anche se erano partite prima dell'assistente.
 fn move_existing_streams_to_aec() {
     let output = Command::new("pactl")
-    .args(["list", "sink-inputs", "short"])
-    .output();
+        .args(["list", "sink-inputs", "short"])
+        .output();
 
     let Ok(out) = output else {
         eprintln!("Impossibile spostare gli stream esistenti sull'AEC");

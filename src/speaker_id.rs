@@ -17,6 +17,19 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 const SAMPLE_RATE: u32 = 16_000;
+/// Distanza minima richiesta tra il punteggio migliore e il secondo: se due
+/// voci enrollate sono troppo vicine (es. marito/moglie), meglio rifiutare
+/// l'identificazione piuttosto che rischiare di scambiarle.
+const MARGINE_MINIMO: f32 = 0.05;
+/// Peso del nuovo campione nell'aggiornamento incrementale del profilo
+/// vocale salvato, ad ogni identificazione netta (sopra soglia e margine).
+/// Più alto = la voce "impara" più in fretta ma è più sensibile a un
+/// singolo campione rumoroso; più basso = adattamento più lento ma stabile.
+const EMA_ALPHA: f32 = 0.15;
+/// Peso usato invece quando l'utente corregge esplicitamente a voce ("sono
+/// Riccardo"): un segnale confermato dalla persona vale più di
+/// un'identificazione automatica, quindi sposta il profilo con più forza.
+const EMA_ALPHA_CORREZIONE: f32 = 0.5;
 
 static RECOGNIZER: OnceLock<Mutex<SpeakerRecognizer>> = OnceLock::new();
 static MESSAGES: OnceLock<Value> = OnceLock::new();
@@ -50,6 +63,49 @@ impl SpeakerDb {
             Err(_) => Self::default(),
         }
     }
+
+    fn save(&self) -> Result<()> {
+        let path = Self::path();
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, serde_json::to_string_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+/// Aggiorna il profilo vocale salvato di `nome` spostandolo verso `nuovo`
+/// (media mobile esponenziale, peso `alpha`). Ritorna true se il nome
+/// esisteva nel db e l'aggiornamento è andato a buon fine.
+fn aggiorna_embedding_con_peso(nome: &str, nuovo: &[f32], alpha: f32) -> bool {
+    let mut db = SpeakerDb::load();
+    if let Some(esistente) = db.speakers.get_mut(nome) {
+        if esistente.len() == nuovo.len() {
+            for (e, n) in esistente.iter_mut().zip(nuovo.iter()) {
+                *e = *e * (1.0 - alpha) + *n * alpha;
+            }
+            return match db.save() {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!(
+                        "⚠️ speaker_id: aggiornamento profilo vocale di {} fallito: {}",
+                        nome, e
+                    );
+                    false
+                }
+            };
+        }
+    }
+    false
+}
+
+/// Aggiorna il profilo vocale salvato di `nome` spostandolo leggermente
+/// verso `nuovo` (vedi EMA_ALPHA), così impara nel tempo dalle variazioni
+/// naturali della voce invece di restare fisso al campione di enrollment
+/// iniziale. Non fa nulla se il nome non esiste nel db o se le dimensioni
+/// non combaciano (modello cambiato nel frattempo).
+fn aggiorna_embedding(nome: &str, nuovo: &[f32]) {
+    aggiorna_embedding_con_peso(nome, nuovo, EMA_ALPHA);
 }
 
 struct SpeakerRecognizer {
@@ -64,8 +120,9 @@ impl SpeakerRecognizer {
             num_threads: Some(2),
             debug: false,
         };
-        let extractor = EmbeddingExtractor::new(config)
-            .map_err(|e| anyhow::anyhow!("inizializzazione modello speaker embedding fallita: {e}"))?;
+        let extractor = EmbeddingExtractor::new(config).map_err(|e| {
+            anyhow::anyhow!("inizializzazione modello speaker embedding fallita: {e}")
+        })?;
         Ok(Self { extractor })
     }
 
@@ -79,17 +136,38 @@ impl SpeakerRecognizer {
         let emb = match self.embed(samples) {
             Ok(e) => e,
             Err(e) => {
-                eprintln!("⚠️ {}", msg("speaker_id_error", "speaker_id: {error}").replace("{error}", &e.to_string()));
+                eprintln!(
+                    "⚠️ {}",
+                    msg("speaker_id_error", "speaker_id: {error}")
+                        .replace("{error}", &e.to_string())
+                );
                 return None;
             }
         };
         let db = SpeakerDb::load();
-        db.speakers
+        let mut punteggi: Vec<(String, f32)> = db
+            .speakers
             .iter()
             .map(|(name, e)| (name.clone(), cosine_sim(&emb, e)))
-            .filter(|(_, sim)| *sim >= threshold)
-            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
-            .map(|(name, _)| name)
+            .collect();
+        punteggi.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+
+        let (nome, punteggio) = punteggi.first()?.clone();
+        if punteggio < threshold {
+            return None;
+        }
+        // Se il secondo candidato è troppo vicino al primo, l'identificazione
+        // è ambigua: meglio non riconoscere nessuno che sbagliare persona.
+        if let Some((_, secondo)) = punteggi.get(1) {
+            if punteggio - secondo < MARGINE_MINIMO {
+                return None;
+            }
+        }
+
+        // Identificazione netta: il profilo vocale impara da questo campione.
+        aggiorna_embedding(&nome, &emb);
+
+        Some(nome)
     }
 }
 
@@ -115,8 +193,11 @@ pub fn init(model_path: &str, messages: &Value) {
     match SpeakerRecognizer::new(model_path) {
         Ok(rec) => {
             let _ = RECOGNIZER.set(Mutex::new(rec));
-            let m = msg("speaker_id_active", "Speaker identification attiva ({model})")
-                .replace("{model}", model_path);
+            let m = msg(
+                "speaker_id_active",
+                "Speaker identification attiva ({model})",
+            )
+            .replace("{model}", model_path);
             println!("🗣️ {}", m);
         }
         Err(e) => {
@@ -146,6 +227,37 @@ pub fn identify_speaker(samples: &[f32], threshold: f32) -> Option<String> {
     rec.identify(samples, threshold)
 }
 
+/// Cerca `nome` nel db ignorando maiuscole/minuscole e ritorna il nome
+/// esattamente come salvato (le chiavi del db sono minuscole per
+/// convenzione, ma non si vuole dipendere da questo altrove). None se la
+/// persona non è registrata.
+pub fn nome_registrato(nome: &str) -> Option<String> {
+    let db = SpeakerDb::load();
+    db.speakers
+        .keys()
+        .find(|k| k.eq_ignore_ascii_case(nome))
+        .cloned()
+}
+
+/// Rinforza esplicitamente il profilo vocale di `nome` con `samples`, con
+/// un peso maggiore di un'identificazione automatica (vedi
+/// EMA_ALPHA_CORREZIONE) — da usare quando l'utente si autoidentifica a
+/// voce ("sono Riccardo"), un segnale più affidabile di un match passivo.
+/// Ritorna false se speaker_id non è attivo, `nome` non è registrato, o
+/// l'embedding non si calcola.
+pub fn rinforza(nome: &str, samples: &[f32]) -> bool {
+    let Some(mutex) = RECOGNIZER.get() else {
+        return false;
+    };
+    let Ok(mut rec) = mutex.lock() else {
+        return false;
+    };
+    let Ok(emb) = rec.embed(samples) else {
+        return false;
+    };
+    aggiorna_embedding_con_peso(nome, &emb, EMA_ALPHA_CORREZIONE)
+}
+
 /// Registra una nuova voce nel db condiviso con il tool standalone
 /// speaker-id, a partire dal buffer f32 mono a 16kHz di un comando già
 /// pronunciato (non serve un enrollment dedicato separato).
@@ -160,11 +272,6 @@ pub fn enroll(name: &str, samples: &[f32]) -> Result<()> {
 
     let mut db = SpeakerDb::load();
     db.speakers.insert(name.to_string(), emb);
-
-    let path = SpeakerDb::path();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(path, serde_json::to_string_pretty(&db)?)?;
+    db.save()?;
     Ok(())
 }

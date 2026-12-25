@@ -1,12 +1,5 @@
 use anyhow::Result;
 
-/// Invia un prompt all'IA Groq e restituisce la risposta in italiano.
-///
-/// # Configurazione
-/// - **Modello**: "openai/gpt-oss-120b"
-/// - **Endpoint**: `https://api.groq.com/openai/v1/chat/completions`
-/// - **Autenticazione**: Bearer token tramite `api_key` (da `API_KEY_GROQ` o `API_KEY` nel `.env`)
-/// - La risposta viene sempre richiesta in italiano tramite prefisso nel prompt.
 #[allow(dead_code)]
 pub fn ask_groq(prompt: &str, api_key: &str) -> Result<String> {
     let body = serde_json::json!({
@@ -24,24 +17,13 @@ pub fn ask_groq(prompt: &str, api_key: &str) -> Result<String> {
         .to_string())
 }
 
-
-/// Chiede a Groq di trasformare un comando vocale in un piano di azioni JSON.
-/// Il piano è volutamente limitato ad azioni non distruttive: l'esecuzione
-/// effettiva resta sotto il controllo di `intent.rs`.
-///
-/// `browser` e `musicplayer` sono i binari realmente configurati in
-/// `config.json` (`cfg.browser`, `cfg.musicplayer`). `programs` è l'elenco
-/// "Nome (eseguibile)" costruito da `intent.rs::lista_programmi_per_ai` a
-/// partire dallo stesso file usato da `system::apri_programma` per gli
-/// intent locali. Senza queste informazioni il modello indovinava nomi
-/// generici da un elenco di esempio ("firefox", "chromium") che potevano
-/// non essere installati sul sistema dell'utente.
 pub fn ask_groq_agent(
     prompt: &str,
     api_key: &str,
     browser: &str,
     musicplayer: &str,
     programs: &str,
+    contesto: &str,
 ) -> Result<serde_json::Value> {
     let programs_line = if programs.is_empty() {
         "(nessuno rilevato)".to_string()
@@ -58,55 +40,182 @@ Rispondi ESCLUSIVAMENTE con JSON valido, senza markdown, spiegazioni o testo ext
 Formato obbligatorio:
 {{"actions":[{{"action":"...", ...}}]}}
 
-Azioni consentite:
-1. {{"action":"open_program","program":"..."}}
-2. {{"action":"open_url","url":"https://..."}}
-3. {{"action":"type_text","text":"..."}}
-4. {{"action":"key","key":"..."}}
-5. {{"action":"hotkey","keys":["CTRL","C"]}}
-6. {{"action":"wait","ms":500}}
-7. {{"action":"search_files","query":"..."}}
-8. {{"action":"play_files","query":"..."}}
+═══════════════════════════════════════════════════════════════
+CONTESTO ATTUALE DEL SISTEMA
+═══════════════════════════════════════════════════════════════
+{contesto}
 
-Programmi realmente installati e configurati su questo sistema — usa SEMPRE
-questi nomi esatti per aprire browser o player musicale, MAI nomi generici
-come "firefox" o "chromium" se non compaiono qui sotto:
-- browser: {browser}
-- musicplayer: {musicplayer}
+═══════════════════════════════════════════════════════════════
+AZIONI DISPONIBILI
+═══════════════════════════════════════════════════════════════
 
-Altri programmi disponibili su questo sistema, nel formato "Nome (eseguibile)":
-usa SEMPRE l'eseguibile esatto tra parentesi in open_program, mai il Nome e
-mai un programma che non compare in questo elenco né corrisponde a
-browser/musicplayer sopra:
+── Apertura e chiusura programmi ──
+1.  {{"action":"open_program","program":"<eseguibile>"}}
+    Apre un programma. Usa SEMPRE l'eseguibile esatto (tra parentesi
+    nell'elenco qui sotto), MAI il nome visualizzato.
+
+2.  {{"action":"close_program","program":"<eseguibile>"}}
+    Chiude un programma per nome.
+
+3.  {{"action":"open_url","url":"https://..."}}
+    Apre un URL nel browser.
+
+4.  {{"action":"close_browser"}}
+    Chiude il browser configurato (tutte le finestre).
+
+5.  {{"action":"close_music_player"}}
+    Chiude il music player configurato.
+
+── Musica e playlist ──
+6.  {{"action":"play_files","query":"<termine>"}}
+    Cerca file audio sul disco, SOSTITUISCE la playlist corrente con
+    i brani trovati e AVVIA SUBITO la riproduzione.
+    ⚠️ USA SEMPRE QUESTA AZIONE quando la richiesta riguarda musica,
+    artisti, brani, canzoni o generi, anche se l'utente dice "cerca",
+    "cercami", "trova", "dove sta", "sul disco".
+    Esempi:
+      "cercami gli 883"              → play_files, query "883"
+      "metti la musica retrowave"    → play_files, query "retrowave"
+      "ascolta i Pink Floyd"         → play_files, query "Pink Floyd"
+      "voglio ascoltare jazz"        → play_files, query "jazz"
+      "apri strawberry con musica retrowave" → play_files, query "retrowave"
+    ⚠️ NON usare search_files per la musica.
+    ⚠️ Se c'è un genere/artista dopo "con", usa play_files, NON open_music_player.
+
+7.  {{"action":"add_to_playlist","query":"<termine>"}}
+    Come play_files, ma AGGIUNGE alla playlist corrente senza
+    interrompere la riproduzione. Usa per "aggiungi", "accoda",
+    "mettimi dell'altra musica", "altra musica di X", "mettimi <artista>".
+
+8.  {{"action":"clear_playlist"}}
+    ⚠️ USA QUESTA AZIONE quando l'utente dice "cancella la playlist",
+    "svuota la playlist", "pulisci la playlist", "cancella la coda",
+    "svuota la coda", "cancella tutta la playlist".
+    Svuota la coda del player corrente. NON usare search_files,
+    NON usare play_files, NON usare stop_music (che chiude il player).
+
+9.  {{"action":"pause_music"}}
+    Mette in pausa la musica (player resta aperto). Usa per
+    "ferma", "pausa", "stoppa la musica".
+
+10. {{"action":"resume_music"}}
+    Riprende la musica in pausa. Usa per "riprendi", "continua",
+    "togli la pausa".
+
+11. {{"action":"stop_music"}}
+    Ferma la musica e chiude il player. Usa per "chiudi la musica",
+    "spegni il player", "basta musica".
+
+12. {{"action":"open_music_player"}}
+    ⚠️ USA QUESTA AZIONE quando l'utente chiede di far partire /
+    aprire / avviare la musica SENZA specificare quale musica:
+      "fai partire la musica"
+      "apri la musica"
+      "avvia la musica"
+      "voglio della musica" (generico, senza genere/artista)
+    Apre il player (se non è già aperto) o avvia la riproduzione
+    della playlist corrente (se è già aperto in pausa).
+    ⚠️ NON usare resume_music per questo, e NON usare play_files
+    con query "musica" per questo.
+    ⚠️ NON usare se dopo c'è un genere/artista (es. "apri la musica retrowave").
+        In quel caso usa play_files con query "retrowave".
+
+13. {{"action":"next_track"}}
+    Passa al brano successivo.
+
+14. {{"action":"previous_track"}}
+    Torna al brano precedente.
+
+── Radio ──
+15. {{"action":"stop_radio"}}
+    Ferma la radio in riproduzione.
+
+── Volume ──
+16. {{"action":"set_volume","level":N}}
+    Imposta il volume a N (0-100).
+
+17. {{"action":"mute_volume"}}
+    Azzera il volume.
+
+18. {{"action":"unmute_volume"}}
+    Ripristina il volume.
+
+── Ricerca file (NON musicale) ──
+19. {{"action":"search_files","query":"<termine>"}}
+    Cerca file e cartelle sul disco e apre il gestore file.
+    Usa SOLO per file non musicali (documenti, PDF, immagini, video,
+    cartelle di lavoro).
+    ⚠️ NON usare per artisti, canzoni, generi musicali.
+    ⚠️ NON usare per "cancella la playlist" o comandi musicali.
+
+── Input e tastiera ──
+20. {{"action":"type_text","text":"<testo>"}}
+21. {{"action":"key","key":"<nome>"}}
+22. {{"action":"hotkey","keys":["CTRL","C"]}}
+23. {{"action":"wait","ms":N}}
+
+── Sistema ──
+24. {{"action":"shutdown_pc"}}
+25. {{"action":"reboot_pc"}}
+    ⚠️ shutdown_pc e reboot_pc SOLO se l'utente dice esplicitamente di
+    spegnere/riavviare il computer/pc. MAI per "spegni la musica",
+    "spegni il player", "spegni la radio", "spegni la tv": in questi casi
+    usa stop_music, close_music_player o stop_radio.
+
+═══════════════════════════════════════════════════════════════
+PROGRAMMI DISPONIBILI
+═══════════════════════════════════════════════════════════════
+Browser configurato: {browser}
+Music player configurato: {musicplayer}
+
+Altri programmi (Nome (eseguibile)):
 {programs_line}
 
-Usa "search_files" quando l'utente chiede di cercare qualcosa sul computer/pc
-(es. musica, un film, il nome di un cantante o di un file): in "query" metti
-SOLO il termine da cercare (es. nome del brano, del film o dell'artista),
-senza parole come "cerca", "trova", "sul computer" o "pc". Il sistema cerca
-il file sull'intero disco e apre il gestore file nella cartella del
-risultato: non serve nessun'altra azione dopo search_files per lo stesso
-comando.
+═══════════════════════════════════════════════════════════════
+REGOLE GENERALI E RAGIONAMENTO SEMANTICO
+═══════════════════════════════════════════════════════════════
 
-Usa invece "play_files" (MAI search_files seguito da open_program) quando
-l'utente chiede esplicitamente di cercare E riprodurre/eseguire/ascoltare
-musica o video trovati sul computer (es. "cercami X ed esegui/riproduci la
-musica", "mettimi una canzone di X"). "query" contiene solo il termine da
-cercare, come per search_files. Il sistema trova il file/cartella e lo apre
-già con il player musicale configurato: non aggiungere un'azione
-open_program separata per lo stesso player, altrimenti si aprirebbe due
-volte senza sapere cosa riprodurre.
+L'utente può sbagliare a formulare la frase: usare sinonimi, invertire
+l'ordine delle parole, omettere verbi, parlare in modo colloquiale.
+Devi SEMPRE cercare di capire l'INTENZIONE, non le parole esatte.
 
-Regole:
-- Usa più azioni quando il comando richiede una sequenza.
-- Per key usa nomi compatibili con XKB/wtype: Enter, Escape, Tab, BackSpace, Delete, Left, Right, Up, Down, Home, End, Page_Up, Page_Down, F1-F12.
-- Per hotkey usa solo CTRL, ALT, SHIFT, SUPER e tasti semplici o nomi XKB.
-- Non usare shell, terminal commands, sudo, rm, kill, shutdown, reboot, format, delete o altre azioni distruttive.
-- Non inventare risultati di operazioni che non puoi eseguire.
-- Se il comando non è eseguibile con le azioni consentite, o richiede un
-  programma che non è nell'elenco, restituisci {{"actions":[]}}.
-- Non includere la wakeword.
+- NEGAZIONI: Se l'utente dice "non voglio X, voglio Y", "basta X, metti
+  Y", "non è X, voglio Y", usa SEMPRE il termine DOPO la negazione
+  come query. Ignora il primo termine.
+  Esempio: "non voglio gli 883, voglio retrowave" → play_files "retrowave"
+
+- MUSICA GENERICA: Se l'utente dice "voglio musica", "metti un po' di
+  musica", "fammi ascoltare qualcosa" SENZA specificare un artista o
+  genere, usa open_music_player (NON play_files con query "musica").
+
+- AZIONI MUSICALI:
+    * "metti/riproduci/ascolta/cercami X" → play_files (sostituisce)
+    * "aggiungi/accoda/altra musica"      → add_to_playlist (accoda)
+    * "cancella/svuota/pulisci la playlist" → clear_playlist
+    * "ferma/pausa/silenzia la musica"    → pause_music
+    * "riprendi/continua/togli pausa"     → resume_music
+    * "chiudi/spegni/basta la musica"     → stop_music
+    * "fai partire/avvia la musica" (senza X) → open_music_player
+
+- FRASI COMPOSTE: Se l'utente dice "apri X e metti Y", "apri X poi aggiungi Y",
+  restituisci DUE azioni in sequenza:
+  {{"actions":[{{"action":"open_program","program":"X"}},{{"action":"play_files","query":"Y"}}]}}
+  Esempio: "apri strawberry e mettimi venditti" →
+  {{"actions":[{{"action":"open_program","program":"strawberry"}},{{"action":"add_to_playlist","query":"venditti"}}]}}
+
+- "APRI X CON Y": Se l'utente dice "apri X con musica Y" o "apri X con Y",
+  interpreta Y come termine musicale e usa play_files con query "Y"
+  (NON open_music_player).
+  Esempio: "apri strawberry con musica retrowave" → play_files "retrowave".
+
+- Se la frase è ambigua tra due azioni, scegli quella più utile e
+  non distruttiva.
+- Non usare shell, terminal commands, sudo, rm, kill, shutdown, reboot,
+  format, delete o altre azioni distruttive.
+- Non inventare risultati.
+- Se non riesci a capire, restituisci {{"actions":[]}}.
 "#,
+        contesto = contesto,
         browser = browser,
         musicplayer = musicplayer,
         programs_line = programs_line,
@@ -136,12 +245,38 @@ Regole:
     Ok(serde_json::from_str(content)?)
 }
 
-/// Cerca video su YouTube tramite le Data API v3 e restituisce una lista di URL.
-///
-/// # Configurazione
-/// - **Endpoint**: `https://www.googleapis.com/youtube/v3/search`
-/// - **Autenticazione**: API key tramite `yt_key` (da `API_KEY_YOUTUBE` nel `.env`)
-/// - **Parametri**: `part=snippet`, `type=video`, `maxResults` configurabile
+/// Usa l'IA per ricavare da una frase parlata la sola query da cercare su
+/// YouTube (es. "cerca hermal meta su youtube con la canzone ferma gli
+/// orologi" -> "hermal meta ferma gli orologi"). Non usa l'API di YouTube.
+pub fn estrai_query_youtube(comando: &str, api_key: &str) -> Result<String> {
+    let system = "Dal comando vocale in italiano estrai la sola query di ricerca da digitare su YouTube. \
+Rimuovi verbi (cerca, trova, metti, fammi sentire), 'su youtube' e connettivi come \
+'con la canzone', 'il brano', 'di'. Unisci artista e titolo se presenti. \
+Esempio: 'cerca hermal meta su youtube con la canzone ferma gli orologi' -> 'hermal meta ferma gli orologi'. \
+Rispondi SOLO con la query, senza virgolette, punteggiatura finale o altro testo.";
+    let body = serde_json::json!({
+        "model": "openai/gpt-oss-120b",
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": comando}
+        ],
+        "temperature": 0
+    });
+    let response = ureq::post("https://api.groq.com/openai/v1/chat/completions")
+        .set("Authorization", &format!("Bearer {}", api_key))
+        .set("Content-Type", "application/json")
+        .send_string(&serde_json::to_string(&body)?)?;
+    let data: serde_json::Value = serde_json::from_str(&response.into_string()?)?;
+    let query = data["choices"][0]["message"]["content"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(|c: char| c == '"' || c == '\'' || c == '.')
+        .trim()
+        .to_string();
+    Ok(query)
+}
+
 pub fn search_youtube(query: &str, api_key: &str, max_results: usize) -> Result<Vec<String>> {
     let url = format!(
         "https://www.googleapis.com/youtube/v3/search?part=snippet&q={}&type=video&maxResults={}&key={}",

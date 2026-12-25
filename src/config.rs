@@ -1,9 +1,8 @@
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
-use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use dirs;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -38,7 +37,7 @@ pub struct Messages {
 
 /// Restituisce il percorso del file di configurazione seguendo questa priorità:
 /// 1. ~/.config/assistente-rs/<file>
-/// 2. /usr/share/assistente/config/<file>
+/// 2. /usr/share/assistente-rs/config/<file>
 /// 3. ./config/<file> (solo come fallback per sviluppo)
 pub fn config_path(file: &str) -> PathBuf {
     if let Some(home) = dirs::home_dir() {
@@ -48,12 +47,25 @@ pub fn config_path(file: &str) -> PathBuf {
         }
     }
 
-    let system_path = PathBuf::from("/usr/share/assistente/config").join(file);
+    let system_path = PathBuf::from("/usr/share/assistente-rs/config").join(file);
     if system_path.exists() {
         return system_path;
     }
 
     PathBuf::from("config").join(file)
+}
+
+/// Cartella unica dell'app: ~/.config/assistente-rs (creata se manca).
+/// Qui vivono tutti i file: config.json, messages_it.json, .env,
+/// memory.json, favradio.json, settings.conf, listaprogrammi,
+/// bookmarks, stations.json.
+pub fn app_dir() -> PathBuf {
+    let dir = dirs::home_dir()
+        .map(|h| h.join(".config"))
+        .unwrap_or_else(|| PathBuf::from(".config"))
+        .join("assistente-rs");
+    let _ = fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn env_path() -> PathBuf {
@@ -63,7 +75,7 @@ pub fn env_path() -> PathBuf {
             return user_path;
         }
     }
-    let system_path = PathBuf::from("/usr/share/assistente/config").join(".env");
+    let system_path = PathBuf::from("/usr/share/assistente-rs/config").join(".env");
     if system_path.exists() {
         return system_path;
     }
@@ -127,9 +139,9 @@ fn salva_config(path: &PathBuf, cfg: &Config) {
 /// ricava l'eseguibile leggendo il relativo file .desktop.
 fn detect_default_browser() -> Option<String> {
     let output = Command::new("xdg-settings")
-    .args(["get", "default-web-browser"])
-    .output()
-    .ok()?;
+        .args(["get", "default-web-browser"])
+        .output()
+        .ok()?;
 
     let desktop_file = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if desktop_file.is_empty() {
@@ -148,19 +160,26 @@ fn detect_default_musicplayer() -> Option<String> {
         if let Ok(output) = Command::new("xdg-mime")
             .args(["query", "default", mime])
             .output()
-            {
-                let desktop_file = String::from_utf8_lossy(&output.stdout).trim().to_string();
-                if !desktop_file.is_empty() {
-                    if let Some(eseguibile) = eseguibile_da_desktop_file(&desktop_file) {
-                        return Some(eseguibile);
-                    }
+        {
+            let desktop_file = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !desktop_file.is_empty() {
+                if let Some(eseguibile) = eseguibile_da_desktop_file(&desktop_file) {
+                    return Some(eseguibile);
                 }
             }
+        }
     }
 
     for candidato in [
-        "vlc", "mpv", "audacious", "clementine", "rhythmbox",
-        "elisa", "amarok", "strawberry", "cmus",
+        "vlc",
+        "mpv",
+        "audacious",
+        "clementine",
+        "rhythmbox",
+        "elisa",
+        "amarok",
+        "strawberry",
+        "cmus",
     ] {
         if comando_disponibile(candidato) {
             return Some(candidato.to_string());
@@ -172,10 +191,10 @@ fn detect_default_musicplayer() -> Option<String> {
 
 fn comando_disponibile(bin: &str) -> bool {
     Command::new("which")
-    .arg(bin)
-    .output()
-    .map(|o| o.status.success())
-    .unwrap_or(false)
+        .arg(bin)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 /// Data la stringa di un file .desktop (es. "firefox.desktop"), lo cerca

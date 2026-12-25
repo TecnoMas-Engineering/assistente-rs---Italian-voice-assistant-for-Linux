@@ -9,60 +9,67 @@ use walkdir::WalkDir;
 // VOLUME
 // ─────────────────────────────────────────────
 
+pub struct VolumeCfg<'a> {
+    pub cmd_setvol: &'a [String],
+    pub cmd_upvol: &'a [String],
+    pub cmd_downvol: &'a [String],
+    pub cmd_silent: &'a [String],
+    pub msg_volume_set: &'a str,
+    pub msg_volume_increased: &'a str,
+    pub msg_volume_decreased: &'a str,
+    pub msg_volume_muted: &'a str,
+}
+
 /// Esegue il comando volume e restituisce il messaggio (già formattato)
 /// da inviare a TTS/UI, leggendo i template da messages_it.json.
 /// Restituisce None se il comando non è riconosciuto.
-pub fn set_volume(
-    azione: &str,
-    delta: u8,
-    cmd_setvol: &[String],
-    cmd_upvol: &[String],
-    cmd_downvol: &[String],
-    cmd_silent: &[String],
-    msg_volume_set: &str,
-    msg_volume_increased: &str,
-    msg_volume_decreased: &str,
-    msg_volume_muted: &str,
-) -> Option<String> {
+/// Comandi vocali e messaggi usati da `set_volume`.
+pub fn set_volume(azione: &str, delta: u8, cfg: &VolumeCfg) -> Option<String> {
     let re = Regex::new(r"\d+").unwrap();
     let contiene = |parole: &[String]| parole.iter().any(|p| azione.contains(p.as_str()));
 
     // Unmute in ogni caso tranne quando si chiede di silenziare
-    if !contiene(cmd_silent) {
+    if !contiene(cfg.cmd_silent) {
         let _ = Command::new("pactl")
-        .args(["set-sink-mute", "@DEFAULT_SINK@", "0"])
-        .status();
+            .args(["set-sink-mute", "@DEFAULT_SINK@", "0"])
+            .status();
     }
 
-    if contiene(cmd_setvol) {
+    if contiene(cfg.cmd_setvol) {
         if let Some(perc) = re.find(azione).map(|m| m.as_str()) {
             let _ = Command::new("pactl")
-            .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{}%", perc)])
-            .status();
-            return Some(msg_volume_set.replace("{percent}", perc));
+                .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("{}%", perc)])
+                .status();
+            return Some(cfg.msg_volume_set.replace("{percent}", perc));
         }
         return None;
     }
 
-    if contiene(cmd_upvol) {
+    if contiene(cfg.cmd_upvol) {
         let _ = Command::new("pactl")
-        .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("+{}%", delta)])
-        .status();
-        return Some(msg_volume_increased.replace("{deltavolume}", &delta.to_string()));
+            .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("+{}%", delta)])
+            .status();
+        return Some(
+            cfg.msg_volume_increased
+                .replace("{deltavolume}", &delta.to_string()),
+        );
     }
 
-    if contiene(cmd_downvol) {
+    if contiene(cfg.cmd_downvol) {
         let _ = Command::new("pactl")
-        .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("-{}%", delta)])
-        .status();
-        return Some(msg_volume_decreased.replace("{deltavolume}", &delta.to_string()));
+            .args(["set-sink-volume", "@DEFAULT_SINK@", &format!("-{}%", delta)])
+            .status();
+        return Some(
+            cfg.msg_volume_decreased
+                .replace("{deltavolume}", &delta.to_string()),
+        );
     }
 
-    if contiene(cmd_silent) {
+    if contiene(cfg.cmd_silent) {
         let _ = Command::new("pactl")
-        .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
-        .status();
-        return Some(msg_volume_muted.to_string());
+            .args(["set-sink-mute", "@DEFAULT_SINK@", "toggle"])
+            .status();
+        return Some(cfg.msg_volume_muted.to_string());
     }
 
     None
@@ -78,7 +85,7 @@ pub fn set_volume(
 pub fn apri_programma(comando: &str, listaprogrammi: &std::path::Path) -> Option<String> {
     if let Ok(file) = File::open(listaprogrammi) {
         let reader = BufReader::new(file);
-        for line in reader.lines().flatten() {
+        for line in reader.lines().map_while(Result::ok) {
             let line = line.trim().to_string();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -110,7 +117,7 @@ pub fn apri_programma(comando: &str, listaprogrammi: &std::path::Path) -> Option
 pub fn chiudi_programma(comando: &str, listaprogrammi: &std::path::Path) -> Option<String> {
     if let Ok(file) = File::open(listaprogrammi) {
         let reader = BufReader::new(file);
-        for line in reader.lines().flatten() {
+        for line in reader.lines().map_while(Result::ok) {
             let line = line.trim().to_string();
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -121,12 +128,12 @@ pub fn chiudi_programma(comando: &str, listaprogrammi: &std::path::Path) -> Opti
                 if comando.to_lowercase().contains(&nome.to_lowercase()) {
                     // Prendi solo il nome del processo (prima parola, senza path)
                     let process_name = eseguibile
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or(eseguibile)
-                    .split('/')
-                    .last()
-                    .unwrap_or(eseguibile);
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or(eseguibile)
+                        .split('/')
+                        .next_back()
+                        .unwrap_or(eseguibile);
                     let _ = Command::new("pkill").arg(process_name).status();
                     return Some(nome.to_string());
                 }
@@ -142,13 +149,18 @@ pub fn chiudi_programma(comando: &str, listaprogrammi: &std::path::Path) -> Opti
 
 pub fn apri_gestore_file(path: &str) {
     // Prova i file manager più comuni in ordine
-    for fm in &["dolphin", "nautilus", "thunar", "pcmanfm", "nemo", "xdg-open"] {
-        if Command::new("which").arg(fm).output()
-            .map(|o| o.status.success()).unwrap_or(false)
-            {
-                let _ = Command::new(fm).arg(path).spawn();
-                return;
-            }
+    for fm in &[
+        "dolphin", "nautilus", "thunar", "pcmanfm", "nemo", "xdg-open",
+    ] {
+        if Command::new("which")
+            .arg(fm)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            let _ = Command::new(fm).arg(path).spawn();
+            return;
+        }
     }
 }
 
@@ -248,11 +260,11 @@ pub fn risolvi_cartella_comune(nome: &str) -> Option<std::path::PathBuf> {
         let chiave_xdg = match nome_std {
             "Downloads" => Some("DOWNLOAD"),
             "Documents" => Some("DOCUMENTS"),
-            "Pictures"  => Some("PICTURES"),
-            "Videos"    => Some("VIDEOS"),
-            "Music"     => Some("MUSIC"),
-            "Desktop"   => Some("DESKTOP"),
-            "Public"    => Some("PUBLICSHARE"),
+            "Pictures" => Some("PICTURES"),
+            "Videos" => Some("VIDEOS"),
+            "Music" => Some("MUSIC"),
+            "Desktop" => Some("DESKTOP"),
+            "Public" => Some("PUBLICSHARE"),
             "Templates" => Some("TEMPLATES"),
             _ => None,
         };
@@ -279,9 +291,16 @@ pub fn risolvi_cartella_comune(nome: &str) -> Option<std::path::PathBuf> {
 
     // Fallback generico per nomi non standard.
     for entry in std::fs::read_dir(&home).ok()?.flatten() {
-        if entry.file_name().to_string_lossy().eq_ignore_ascii_case(nome) {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(nome)
+        {
             let path = entry.path();
-            if std::fs::metadata(&path).map(|m| m.is_dir()).unwrap_or(false) {
+            if std::fs::metadata(&path)
+                .map(|m| m.is_dir())
+                .unwrap_or(false)
+            {
                 return Some(path);
             }
         }
@@ -293,108 +312,194 @@ pub fn risolvi_cartella_comune(nome: &str) -> Option<std::path::PathBuf> {
 // AGGIORNAMENTO SISTEMA
 // ─────────────────────────────────────────────
 
-/// Esegue l'aggiornamento di sistema in background.
-/// `msg_completed` e `tx_output` permettono di notificare la UI
-/// e il TTS al termine, leggendo il testo da messages_it.json.
-pub fn aggiorna_sistema(
-    msg_completed: String,
-    completo: bool) {
-    std::thread::spawn(move || {
-        let which = |cmd: &str| Command::new("which").arg(cmd)
-        .output().map(|o| o.status.success()).unwrap_or(false);
+const SUDOERS_DEST: &str = "/etc/sudoers.d/assistente";
 
-        if which("apt") {
-            if completo {
-                let _ = Command::new("sudo").args(["-n", "/usr/bin/apt", "dist-upgrade", "-y"]).status();
+const REGOLE_CMD: &str = "/usr/bin/pkgcli upgrade -y, \
+/usr/bin/apt update, /usr/bin/apt upgrade -y, /usr/bin/apt dist-upgrade -y, \
+/usr/bin/pacman -Syu --noconfirm, /usr/bin/dnf upgrade -y, /usr/bin/zypper update -y";
+
+/// true se sudo può eseguire il comando senza password.
+fn sudo_senza_password(args: &[&str]) -> bool {
+    Command::new("sudo")
+        .args(["-n", "-l"])
+        .args(args)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// Se manca la regola NOPASSWD la installa via pkexec (password richiesta una sola volta).
+/// Il file viene validato con `visudo -cf` prima di essere installato.
+fn assicura_sudoers(args: &[&str]) -> std::result::Result<(), String> {
+    if sudo_senza_password(args) {
+        return Ok(());
+    }
+
+    let user = std::env::var("USER").map_err(|e| e.to_string())?;
+    if user.is_empty()
+        || !user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        return Err(format!("nome utente non valido: {user}"));
+    }
+
+    let tmp = format!("/tmp/assistente-sudoers-{}", std::process::id());
+    let contenuto = format!("{user} ALL=(root) NOPASSWD: {REGOLE_CMD}\n");
+    std::fs::write(&tmp, contenuto).map_err(|e| e.to_string())?;
+
+    let esito = Command::new("pkexec")
+        .args([
+            "sh",
+            "-c",
+            r#"visudo -cf "$1" && install -m 0440 -o root -g root "$1" "$2""#,
+            "sh",
+            &tmp,
+            SUDOERS_DEST,
+        ])
+        .status();
+
+    let _ = std::fs::remove_file(&tmp);
+
+    match esito {
+        Ok(s) if s.success() => {
+            if sudo_senza_password(args) {
+                Ok(())
             } else {
-                let _ = Command::new("sudo").args(["-n", "/usr/bin/pkcon", "update", "-y"]).status();
+                Err("regola installata ma sudo chiede ancora la password".into())
             }
+        }
+        Ok(s) => Err(format!("installazione sudoers fallita: {s}")),
+        Err(e) => Err(format!("pkexec non eseguibile: {e}")),
+    }
+}
 
+/// Esegue l'aggiornamento di sistema in background.
+/// `msg_completed` viene detto dal TTS solo se l'aggiornamento riesce.
+pub fn aggiorna_sistema(msg_completed: String, completo: bool) {
+    std::thread::spawn(move || {
+        let which = |cmd: &str| {
+            Command::new("which")
+                .arg(cmd)
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false)
+        };
+
+        let cmd: Option<Vec<&str>> = if which("apt") {
+            if completo {
+                Some(vec!["/usr/bin/apt", "dist-upgrade", "-y"])
+            } else {
+                Some(vec!["/usr/bin/pkgcli", "upgrade", "-y"])
+            }
         } else if which("pacman") {
-            let _ = Command::new("sudo").args(["-n", "pacman", "-Syu", "--noconfirm"]).status();
+            Some(vec!["/usr/bin/pacman", "-Syu", "--noconfirm"])
         } else if which("dnf") {
-            let _ = Command::new("sudo").args(["-n", "dnf", "upgrade", "-y"]).status();
+            Some(vec!["/usr/bin/dnf", "upgrade", "-y"])
         } else if which("zypper") {
-            let _ = Command::new("sudo").args(["-n", "zypper", "update", "-y"]).status();
+            Some(vec!["/usr/bin/zypper", "update", "-y"])
+        } else {
+            None
+        };
+
+        let Some(cmd) = cmd else {
+            eprintln!("aggiorna_sistema: nessun gestore pacchetti trovato");
+            return;
+        };
+
+        if let Err(e) = assicura_sudoers(&cmd) {
+            eprintln!("aggiorna_sistema: {e}");
+            return;
         }
 
+        let ok = Command::new("sudo")
+            .arg("-n")
+            .args(&cmd)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
 
-        let _ = crate::tts::speak(&msg_completed);
+        if ok {
+            let _ = crate::tts::speak(&msg_completed);
+        } else {
+            eprintln!("aggiorna_sistema: aggiornamento fallito");
+        }
     });
-    }
+}
 
-    // ─────────────────────────────────────────────
-    // BOOKMARKS: multi-browser
-    // ─────────────────────────────────────────────
+// ─────────────────────────────────────────────
+// BOOKMARKS: multi-browser
+// ─────────────────────────────────────────────
 
-    pub fn generate_bookmarks_list(output_path: &str) -> Result<()> {
-        let home = std::env::var("HOME").unwrap_or_default();
-        let mut file = File::create(output_path)?;
+pub fn generate_bookmarks_list(output_path: &str) -> Result<()> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let mut file = File::create(output_path)?;
 
-        // Prova i browser in ordine di priorità
-        let browser_paths = [
-            format!("{}/.config/vivaldi/Default/Bookmarks", home),
-                format!("{}/.config/google-chrome/Default/Bookmarks", home),
-                    format!("{}/.config/chromium/Default/Bookmarks", home),
-                        format!("{}/.config/microsoft-edge/Default/Bookmarks", home),
-        ];
+    // Prova i browser in ordine di priorità
+    let browser_paths = [
+        format!("{}/.config/vivaldi/Default/Bookmarks", home),
+        format!("{}/.config/google-chrome/Default/Bookmarks", home),
+        format!("{}/.config/chromium/Default/Bookmarks", home),
+        format!("{}/.config/microsoft-edge/Default/Bookmarks", home),
+    ];
 
-        for path in &browser_paths {
-            if std::path::Path::new(path).exists() {
-                let data = std::fs::read_to_string(path)?;
-                let json: serde_json::Value = serde_json::from_str(&data)?;
-                if let Some(roots) = json["roots"].as_object() {
-                    for (_, folder) in roots {
-                        extract_bookmarks(folder, &mut file);
-                    }
-                }
-                return Ok(());
-            }
-        }
-
-        // Fallback: Firefox (SQLite)
-        let firefox_dir = format!("{}/.mozilla/firefox", home);
-        if std::path::Path::new(&firefox_dir).exists() {
-            extract_firefox_bookmarks(&firefox_dir, &mut file)?;
-        }
-
-        Ok(())
-    }
-
-    fn extract_bookmarks(node: &serde_json::Value, file: &mut File) {
-        if let Some(obj) = node.as_object() {
-            if obj.get("type").and_then(|t| t.as_str()) == Some("url") {
-                let name = obj.get("name").and_then(|n| n.as_str()).unwrap_or("");
-                let url = obj.get("url").and_then(|u| u.as_str()).unwrap_or("");
-                if !name.is_empty() && !url.is_empty() {
-                    let _ = writeln!(file, "{}={}", name, url);
+    for path in &browser_paths {
+        if std::path::Path::new(path).exists() {
+            let data = std::fs::read_to_string(path)?;
+            let json: serde_json::Value = serde_json::from_str(&data)?;
+            if let Some(roots) = json["roots"].as_object() {
+                for (_, folder) in roots {
+                    extract_bookmarks(folder, &mut file);
                 }
             }
-            if let Some(children) = obj.get("children").and_then(|c| c.as_array()) {
-                for child in children {
-                    extract_bookmarks(child, file);
-                }
-            }
+            return Ok(());
         }
     }
 
-    fn extract_firefox_bookmarks(profiles_dir: &str, file: &mut File) -> Result<()> {
-        use rusqlite::Connection;
+    // Fallback: Firefox (SQLite)
+    let firefox_dir = format!("{}/.mozilla/firefox", home);
+    if std::path::Path::new(&firefox_dir).exists() {
+        extract_firefox_bookmarks(&firefox_dir, &mut file)?;
+    }
 
-        for entry in std::fs::read_dir(profiles_dir)?.flatten() {
-            let places = entry.path().join("places.sqlite");
-            if !places.exists() {
-                continue;
+    Ok(())
+}
+
+fn extract_bookmarks(node: &serde_json::Value, file: &mut File) {
+    if let Some(obj) = node.as_object() {
+        if obj.get("type").and_then(|t| t.as_str()) == Some("url") {
+            let name = obj.get("name").and_then(|n| n.as_str()).unwrap_or("");
+            let url = obj.get("url").and_then(|u| u.as_str()).unwrap_or("");
+            if !name.is_empty() && !url.is_empty() {
+                let _ = writeln!(file, "{}={}", name, url);
             }
-            // Copia il DB per evitare lock di Firefox
-            let tmp = std::env::temp_dir().join("places_tmp_marco.sqlite");
-            std::fs::copy(&places, &tmp)?;
-            if let Ok(conn) = Connection::open(&tmp) {
-                let query = "SELECT b.title, p.url FROM moz_bookmarks b \
+        }
+        if let Some(children) = obj.get("children").and_then(|c| c.as_array()) {
+            for child in children {
+                extract_bookmarks(child, file);
+            }
+        }
+    }
+}
+
+fn extract_firefox_bookmarks(profiles_dir: &str, file: &mut File) -> Result<()> {
+    use rusqlite::Connection;
+
+    for entry in std::fs::read_dir(profiles_dir)?.flatten() {
+        let places = entry.path().join("places.sqlite");
+        if !places.exists() {
+            continue;
+        }
+        // Copia il DB per evitare lock di Firefox
+        let tmp = std::env::temp_dir().join("places_tmp_marco.sqlite");
+        std::fs::copy(&places, &tmp)?;
+        if let Ok(conn) = Connection::open(&tmp) {
+            let query = "SELECT b.title, p.url FROM moz_bookmarks b \
 JOIN moz_places p ON b.fk = p.id \
 WHERE b.title IS NOT NULL AND p.url IS NOT NULL";
-                if let Ok(mut stmt) = conn.prepare(query) {
-                    let _ = stmt.query_map([], |row| {
+            if let Ok(mut stmt) = conn.prepare(query) {
+                let _ = stmt
+                    .query_map([], |row| {
                         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
                     })
                     .map(|rows| {
@@ -402,80 +507,84 @@ WHERE b.title IS NOT NULL AND p.url IS NOT NULL";
                             let _ = writeln!(file, "{}={}", row.0, row.1);
                         }
                     });
-                }
             }
-            let _ = std::fs::remove_file(&tmp);
-            break;
         }
-        Ok(())
+        let _ = std::fs::remove_file(&tmp);
+        break;
     }
+    Ok(())
+}
 
-    // ─────────────────────────────────────────────
-    // LISTA PROGRAMMI
-    // ─────────────────────────────────────────────
+// ─────────────────────────────────────────────
+// LISTA PROGRAMMI
+// ─────────────────────────────────────────────
 
-    pub fn generate_programs_list(output_path: &str) -> Result<()> {
-        let mut entries = Vec::new();
-        let home = std::env::var("HOME").unwrap_or_default();
-        let search_dirs = [
-            "/usr/share/applications".to_string(),
-            format!("{}/.local/share/applications", home),
-        ];
-        for dir in &search_dirs {
-            if !std::path::Path::new(dir).exists() {
+pub fn generate_programs_list(output_path: &str) -> Result<()> {
+    let mut entries = Vec::new();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let search_dirs = [
+        "/usr/share/applications".to_string(),
+        format!("{}/.local/share/applications", home),
+    ];
+    for dir in &search_dirs {
+        if !std::path::Path::new(dir).exists() {
+            continue;
+        }
+        for entry in WalkDir::new(dir)
+            .max_depth(2)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
                 continue;
             }
-            for entry in WalkDir::new(dir).max_depth(2).into_iter().filter_map(|e| e.ok()) {
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
-                    continue;
+            if let Ok(content) = std::fs::read_to_string(path) {
+                let mut name = None;
+                let mut exec = None;
+                for line in content.lines() {
+                    if line.starts_with("Name=") && name.is_none() {
+                        name = line.strip_prefix("Name=").map(|s| s.to_string());
+                    } else if line.starts_with("Exec=") && exec.is_none() {
+                        // Rimuovi placeholder %F %u %U ecc.
+                        let raw = line.strip_prefix("Exec=").unwrap_or("");
+                        let clean = raw.split('%').next().unwrap_or(raw).trim();
+                        if !clean.is_empty() {
+                            exec = Some(clean.to_string());
+                        }
+                    }
+                    if name.is_some() && exec.is_some() {
+                        break;
+                    }
                 }
-                if let Ok(content) = std::fs::read_to_string(path) {
-                    let mut name = None;
-                    let mut exec = None;
-                    for line in content.lines() {
-                        if line.starts_with("Name=") && name.is_none() {
-                            name = line.strip_prefix("Name=").map(|s| s.to_string());
-                        } else if line.starts_with("Exec=") && exec.is_none() {
-                            // Rimuovi placeholder %F %u %U ecc.
-                            let raw = line.strip_prefix("Exec=").unwrap_or("");
-                            let clean = raw.split('%').next().unwrap_or(raw).trim();
-                            if !clean.is_empty() {
-                                exec = Some(clean.to_string());
-                            }
-                        }
-                        if name.is_some() && exec.is_some() {
-                            break;
-                        }
-                    }
-                    if let (Some(n), Some(e)) = (name, exec) {
-                        entries.push(format!("{}={}", n, e));
-                    }
+                if let (Some(n), Some(e)) = (name, exec) {
+                    entries.push(format!("{}={}", n, e));
                 }
             }
         }
-        entries.sort();
-        entries.dedup();
-        let mut file = File::create(output_path)?;
-        for entry in entries {
-            writeln!(file, "{}", entry)?;
-        }
-        Ok(())
     }
-
-    // ─────────────────────────────────────────────
-    // SISTEMA
-    // ─────────────────────────────────────────────
-
-    pub fn shutdown() {
-        let _ = Command::new("shutdown").args(["-h", "now"]).status();
+    entries.sort();
+    entries.dedup();
+    let mut file = File::create(output_path)?;
+    for entry in entries {
+        writeln!(file, "{}", entry)?;
     }
+    Ok(())
+}
 
-    pub fn reboot() {
-        let _ = Command::new("reboot").status();
-    }
+// ─────────────────────────────────────────────
+// SISTEMA
+// ─────────────────────────────────────────────
 
-    #[allow(dead_code)]
-    pub fn kill_process(process_name: &str) {
-        let _ = Command::new("pkill").arg(process_name).status();
-    }
+pub fn shutdown() {
+    let _ = Command::new("shutdown").args(["-h", "now"]).status();
+}
+
+pub fn reboot() {
+    let _ = Command::new("reboot").status();
+}
+
+#[allow(dead_code)]
+pub fn kill_process(process_name: &str) {
+    let _ = Command::new("pkill").arg(process_name).status();
+}

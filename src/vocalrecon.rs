@@ -1,33 +1,43 @@
+use crate::audio_filter;
+use crate::config;
+use crate::tts::is_speaking;
 use anyhow::Result;
 use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{SampleFormat, SupportedStreamConfig};
 use hound::{WavSpec, WavWriter};
-use std::net::{TcpStream, ToSocketAddrs};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel,Sender};
-use std::sync::{OnceLock, Mutex, atomic::{AtomicBool, Ordering}};
-use std::time::{Duration, Instant};
-use whisper_rs::{WhisperContext, WhisperContextParameters, FullParams, SamplingStrategy};
-use crate::tts::is_speaking;
-use crate::audio_filter;
-use crate::config;
 use reqwest::blocking::multipart;
 use serde::Deserialize;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Sender};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Mutex, OnceLock,
+};
+use std::time::{Duration, Instant};
+use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
 /// Legge una stringa da messages_it.json (sezione "other"/"error"), con
 /// fallback diagnostico se la chiave manca. Evita di ripetere
 /// crate::config::load_messages() ad ogni call site.
 fn msg(sezione: &str, chiave: &str) -> String {
-    let sezione_json = if sezione == "error" { "error_messages" } else { "other_messages" };
+    let sezione_json = if sezione == "error" {
+        "error_messages"
+    } else {
+        "other_messages"
+    };
     crate::config::load_messages()
-    .ok()
-    .and_then(|m| {
-        let v = if sezione == "error" { m.error_messages } else { m.other_messages };
-        v[chiave].as_str().map(|s| s.to_string())
-    })
-    .unwrap_or_else(|| format!("[missing: {}.{}]", sezione_json, chiave))
+        .ok()
+        .and_then(|m| {
+            let v = if sezione == "error" {
+                m.error_messages
+            } else {
+                m.other_messages
+            };
+            v[chiave].as_str().map(|s| s.to_string())
+        })
+        .unwrap_or_else(|| format!("[missing: {}.{}]", sezione_json, chiave))
 }
-
 
 // ─── Parametri rilevamento silenzio ────────────────────────────────────────
 const MAX_DURATION_SECS: f32 = 10.0;
@@ -68,7 +78,6 @@ fn awaiting_confirmation() -> bool {
 const CONFIRMATION_MIN_PHRASE_SECS: f32 = 0.25;
 const CONFIRMATION_PAUSE_SECS: f32 = 0.8;
 
-
 // ─── Parametri VAD GOOGLE ─────────────────────────────────────────────────
 // Non più usati nel flusso attivo (vedi GROQ_* sotto), tenuti per il
 // ripristino del ramo Google commentato in listen_for_command().
@@ -86,7 +95,6 @@ const GOOGLE_DYNAMIC_DAMPING: f32 = 0.15;
 const GOOGLE_MIN_PHRASE_SECS: f32 = 0.5;
 #[allow(dead_code)]
 const GOOGLE_PREROLL_CHUNKS: usize = 3;
-
 
 // ─── Parametri VAD GROQ ─────────────────────────────────────────────────
 // Partono identici a quelli Google; tarabili indipendentemente se Groq
@@ -117,51 +125,49 @@ const WHISPER_DYNAMIC_DAMPING: f32 = 0.15;
 const WHISPER_MIN_PHRASE_SECS: f32 = 1.0;
 const WHISPER_PREROLL_CHUNKS: usize = 3;
 
-
 fn vad_params() -> (
-    f32, // pause
-    f32, // calibration
-    f32, // threshold factor
-    f32, // dynamic energy ratio
-    f32, // dynamic damping
-    f32, // min phrase
+    f32,   // pause
+    f32,   // calibration
+    f32,   // threshold factor
+    f32,   // dynamic energy ratio
+    f32,   // dynamic damping
+    f32,   // min phrase
     usize, // preroll
 ) {
     if use_stt_online() {
         (
-         /*GROQ_PAUSE_SECS,
-         GROQ_CALIBRATION_SECS,
-         GROQ_THRESHOLD_FACTOR,
-         GROQ_DYNAMIC_ENERGY_RATIO,
-         GROQ_DYNAMIC_DAMPING,
-         GROQ_MIN_PHRASE_SECS,
-         GROQ_PREROLL_CHUNKS,*/
-         GOOGLE_PAUSE_SECS,
-         GOOGLE_CALIBRATION_SECS,
-         GOOGLE_THRESHOLD_FACTOR,
-         GOOGLE_DYNAMIC_ENERGY_RATIO,
-         GOOGLE_DYNAMIC_DAMPING,
-         GOOGLE_MIN_PHRASE_SECS,
-         GOOGLE_PREROLL_CHUNKS,
+            /*GROQ_PAUSE_SECS,
+            GROQ_CALIBRATION_SECS,
+            GROQ_THRESHOLD_FACTOR,
+            GROQ_DYNAMIC_ENERGY_RATIO,
+            GROQ_DYNAMIC_DAMPING,
+            GROQ_MIN_PHRASE_SECS,
+            GROQ_PREROLL_CHUNKS,*/
+            GOOGLE_PAUSE_SECS,
+            GOOGLE_CALIBRATION_SECS,
+            GOOGLE_THRESHOLD_FACTOR,
+            GOOGLE_DYNAMIC_ENERGY_RATIO,
+            GOOGLE_DYNAMIC_DAMPING,
+            GOOGLE_MIN_PHRASE_SECS,
+            GOOGLE_PREROLL_CHUNKS,
         )
     } else {
         (
             WHISPER_PAUSE_SECS,
-         WHISPER_CALIBRATION_SECS,
-         WHISPER_THRESHOLD_FACTOR,
-         WHISPER_DYNAMIC_ENERGY_RATIO,
-         WHISPER_DYNAMIC_DAMPING,
-         WHISPER_MIN_PHRASE_SECS,
-         WHISPER_PREROLL_CHUNKS,
+            WHISPER_CALIBRATION_SECS,
+            WHISPER_THRESHOLD_FACTOR,
+            WHISPER_DYNAMIC_ENERGY_RATIO,
+            WHISPER_DYNAMIC_DAMPING,
+            WHISPER_MIN_PHRASE_SECS,
+            WHISPER_PREROLL_CHUNKS,
         )
     }
 }
 
-
 fn has_vulkan_gpu() -> bool {
     let output = std::process::Command::new("vulkaninfo")
-    .arg("--summary")
-    .output();
+        .arg("--summary")
+        .output();
 
     match output {
         Ok(out) if out.status.success() => {
@@ -171,9 +177,9 @@ fn has_vulkan_gpu() -> bool {
             let text = format!("{}\n{}", stdout, stderr);
 
             text.contains("amd radeon")
-            || text.contains("radeon rx")
-            || text.contains("nvidia")
-            || text.contains("intel")
+                || text.contains("radeon rx")
+                || text.contains("nvidia")
+                || text.contains("intel")
         }
 
         _ => false,
@@ -188,7 +194,7 @@ fn total_ram_gb() -> u64 {
 
     for line in meminfo.lines() {
         if let Some(value) = line.strip_prefix("MemTotal:") {
-            if let Some(kb) = value.trim().split_whitespace().next() {
+            if let Some(kb) = value.split_whitespace().next() {
                 if let Ok(kb) = kb.parse::<u64>() {
                     return kb / 1024 / 1024;
                 }
@@ -198,8 +204,6 @@ fn total_ram_gb() -> u64 {
 
     0
 }
-
-
 
 /// Priorità: config.json (whisper_model) > env var ASSISTENTE_WHISPER_MODEL > default per GPU/CPU.
 pub fn select_whisper_model(config: &config::Config) -> String {
@@ -214,19 +218,28 @@ pub fn select_whisper_model(config: &config::Config) -> String {
     let ram_gb = total_ram_gb();
     let gpu = has_vulkan_gpu();
 
-    println!("🖥️ {}", msg("other", "hardware_rilevato")
-    .replace("{ram}", &ram_gb.to_string())
-    .replace("{gpu}", &gpu.to_string()));
+    println!(
+        "🖥️ {}",
+        msg("other", "hardware_rilevato")
+            .replace("{ram}", &ram_gb.to_string())
+            .replace("{gpu}", &gpu.to_string())
+    );
 
-    if gpu && ram_gb >= 16 {
+    let nome_file = if gpu && ram_gb >= 16 {
         println!("🧠 {}", msg("other", "whisper_medium_gpu"));
-        "models/ggml-medium.bin".to_string()
+        "ggml-medium.bin"
     } else {
         println!("🧠 {}", msg("other", "whisper_small_cpu"));
-        "models/ggml-small.bin".to_string()
-    }
-}
+        "ggml-small.bin"
+    };
 
+    // Il modello vive sempre in ~/.local/share/assistente-rs/whisper/:
+    // se manca viene scaricato lì da scarica_whisper_se_manca().
+    config::expand_tilde(&format!(
+        "~/.local/share/assistente-rs/whisper/{}",
+        nome_file
+    ))
+}
 
 /// Verifica la raggiungibilità di Groq (DNS + TCP:443), con un retry prima
 /// di dichiarare offline, per assorbire blip di rete momentanei che prima
@@ -235,14 +248,17 @@ pub fn select_whisper_model(config: &config::Config) -> String {
 fn check_connectivity() -> bool {
     for attempt in 0..2 {
         let reachable = "api.groq.com:443"
-        .to_socket_addrs()
-        .ok()
-        .and_then(|mut addrs| addrs.next())
-        .map(|addr| {
-            TcpStream::connect_timeout(&addr, Duration::from_millis(CONNECTIVITY_CHECK_TIMEOUT_MS))
-            .is_ok()
-        })
-        .unwrap_or(false);
+            .to_socket_addrs()
+            .ok()
+            .and_then(|mut addrs| addrs.next())
+            .map(|addr| {
+                TcpStream::connect_timeout(
+                    &addr,
+                    Duration::from_millis(CONNECTIVITY_CHECK_TIMEOUT_MS),
+                )
+                .is_ok()
+            })
+            .unwrap_or(false);
 
         if reachable || attempt == 1 {
             return reachable;
@@ -267,7 +283,6 @@ pub fn stt_engine_label() -> String {
         msg("other", "stt_mode_google_label")
     }
 }
-
 
 pub fn detect_stt_mode() -> String {
     let online = check_connectivity();
@@ -301,14 +316,105 @@ fn whisper_ctx_cell() -> &'static Mutex<Option<WhisperContext>> {
 
 fn model_path() -> String {
     std::env::var("ASSISTENTE_WHISPER_MODEL")
-    .unwrap_or_else(|_| "models/ggml-medium.bin".to_string())
+        .unwrap_or_else(|_| "models/ggml-medium.bin".to_string())
 }
 
 fn n_threads() -> i32 {
     std::env::var("ASSISTENTE_WHISPER_THREADS")
-    .ok()
-    .and_then(|v| v.parse().ok())
-    .unwrap_or(4)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4)
+}
+
+static WHISPER_DOWNLOAD_LOCK: Mutex<()> = Mutex::new(());
+
+/// Se il file del modello non esiste lo scarica da Hugging Face
+/// (ggerganov/whisper.cpp). Funziona solo con nomi standard tipo
+/// "ggml-small.bin". Scarica in un .part e rinomina a fine download, così
+/// un download interrotto non lascia un modello corrotto. Chiamate
+/// concorrenti si serializzano: la seconda trova il file già pronto.
+pub fn scarica_whisper_se_manca(path: &str) -> Result<()> {
+    let _lock = WHISPER_DOWNLOAD_LOCK.lock().unwrap();
+
+    let dest = std::path::Path::new(path);
+    if dest.exists() {
+        return Ok(());
+    }
+
+    let nome = dest
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| anyhow::anyhow!("nome file modello non valido: {}", path))?;
+    if !(nome.starts_with("ggml-") && nome.ends_with(".bin")) {
+        anyhow::bail!(
+            "impossibile scaricare '{}': nome non standard (atteso ggml-<modello>.bin)",
+            nome
+        );
+    }
+
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+
+    let url = format!(
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{}",
+        nome
+    );
+    println!("⬇️  Modello Whisper non trovato, scarico {} ...", url);
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+    let response = agent.get(&url).call()?;
+    let totale: u64 = response
+        .header("Content-Length")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    let mut reader = response.into_reader();
+
+    let tmp = dest.with_extension("bin.part");
+    let risultato = (|| -> Result<()> {
+        use std::io::{Read, Write};
+        let mut file = std::fs::File::create(&tmp)?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut scaricati: u64 = 0;
+        let mut ultimo_log: u64 = 0;
+        loop {
+            let n = reader.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n])?;
+            scaricati += n as u64;
+            if scaricati - ultimo_log >= 50 * 1024 * 1024 {
+                ultimo_log = scaricati;
+                if totale > 0 {
+                    println!(
+                        "⬇️  Whisper: {} / {} MB",
+                        scaricati / 1_048_576,
+                        totale / 1_048_576
+                    );
+                } else {
+                    println!("⬇️  Whisper: {} MB", scaricati / 1_048_576);
+                }
+            }
+        }
+        file.flush()?;
+        if totale > 0 && scaricati != totale {
+            anyhow::bail!("download incompleto: {} di {} byte", scaricati, totale);
+        }
+        Ok(())
+    })();
+
+    if let Err(e) = risultato {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    std::fs::rename(&tmp, dest)?;
+    println!("✅ Modello Whisper scaricato: {}", path);
+    Ok(())
 }
 
 /// Carica il modello whisper in RAM se non è già caricato. Idempotente.
@@ -320,10 +426,17 @@ fn ensure_whisper_loaded() {
 
     let path = model_path();
 
+    if let Err(e) = scarica_whisper_se_manca(&path) {
+        eprintln!("⚠️  Download modello Whisper fallito: {}", e);
+    }
+
     let ram_gb = total_ram_gb();
     let use_gpu = has_vulkan_gpu() && ram_gb >= 16;
 
-    println!("🔧 {}", msg("other", "whisper_model_loading").replace("{path}", &path));
+    println!(
+        "🔧 {}",
+        msg("other", "whisper_model_loading").replace("{path}", &path)
+    );
 
     let mut params = WhisperContextParameters::default();
     params.use_gpu(use_gpu);
@@ -333,13 +446,18 @@ fn ensure_whisper_loaded() {
     } else {
         msg("other", "whisper_accel_cpu")
     };
-    println!("⚙️ {}", msg("other", "whisper_backend_log").replace("{backend}", &backend));
+    println!(
+        "⚙️ {}",
+        msg("other", "whisper_backend_log").replace("{backend}", &backend)
+    );
 
-    let ctx = WhisperContext::new_with_params(&path, params)
-    .unwrap_or_else(|e| {
-        panic!("{}", msg("error", "whisper_model_load_error")
-        .replace("{path}", &path)
-        .replace("{e}", &e.to_string()))
+    let ctx = WhisperContext::new_with_params(&path, params).unwrap_or_else(|e| {
+        panic!(
+            "{}",
+            msg("error", "whisper_model_load_error")
+                .replace("{path}", &path)
+                .replace("{e}", &e.to_string())
+        )
     });
 
     *guard = Some(ctx);
@@ -384,14 +502,11 @@ pub fn start_connection_monitor(tx_output: Sender<String>) {
     });
 }
 
-
-
 /// Precarica il modello whisper in RAM. Chiamalo solo se la modalità è offline
 /// (evita di caricare ~1.5GB in RAM inutilmente quando si usa Groq).
 pub fn warmup_whisper() {
     ensure_whisper_loaded();
 }
-
 
 /// Calibra il microfono registrando il rumore ambiente. Chiamalo una volta all'avvio.
 pub fn warmup_audio() {
@@ -399,23 +514,17 @@ pub fn warmup_audio() {
 
     if let Some(device) = audio_filter::get_audio_source() {
         if let Ok(config) = device.default_input_config() {
-
             let (
                 _pause_secs,
-                 calibration_secs,
-                 threshold_factor,
-                 _dynamic_energy_ratio,
-                 _dynamic_damping,
-                 _min_phrase_secs,
-                 _preroll_chunks,
-            ) = vad_params();
-
-            let t = calibrate_threshold(
-                &device,
-                &config,
                 calibration_secs,
                 threshold_factor,
-            );
+                _dynamic_energy_ratio,
+                _dynamic_damping,
+                _min_phrase_secs,
+                _preroll_chunks,
+            ) = vad_params();
+
+            let t = calibrate_threshold(&device, &config, calibration_secs, threshold_factor);
 
             NOISE_THRESHOLD.set(t).ok();
 
@@ -433,7 +542,10 @@ fn get_threshold() -> f32 {
 /// Ritorna il testo trascritto insieme al buffer f32 mono a 16kHz della
 /// stessa frase captata dalla VAD (None se non c'è stato parlato valido),
 /// usato da speaker_id::identify_speaker() a monte in main.rs.
-pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> Result<(String, Option<Vec<f32>>)> {
+pub fn listen_for_command(
+    _groq_api_key: &str,
+    _tx_output: &Sender<String>,
+) -> Result<(String, Option<Vec<f32>>)> {
     // Aspetta che il TTS finisca di parlare, ma NON usciamo qui con un semplice
     // sleep: apriamo subito lo stream e ignoriamo solo l'energia rilevata durante
     // la finestra di cooldown (echo/coda del TTS), tenendola comunque nel preroll.
@@ -444,27 +556,24 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
     }
 
     let device = audio_filter::get_audio_source()
-    .ok_or_else(|| anyhow::anyhow!(msg("error", "no_microphone")))?;
+        .ok_or_else(|| anyhow::anyhow!(msg("error", "no_microphone")))?;
 
     let supported_config = device.default_input_config()?;
     let sample_rate = supported_config.sample_rate().0;
     let channels = supported_config.channels() as usize;
 
-    let (
-        pause_secs,
-         _,
-         _,
-         dynamic_energy_ratio,
-         dynamic_damping,
-         min_phrase_secs,
-         preroll_chunks,
-    ) = vad_params();
+    let (pause_secs, _, _, dynamic_energy_ratio, dynamic_damping, min_phrase_secs, preroll_chunks) =
+        vad_params();
 
     // In attesa di conferma: "sì"/"no" sono più corti della soglia normale,
     // e vogliamo anche meno silenzio di coda registrato dopo la parola,
     // per alzare il rapporto parlato/silenzio nella clip inviata a Google/Whisper.
     let (min_phrase_secs, pause_secs, cooldown_ms) = if awaiting_confirmation() {
-        (CONFIRMATION_MIN_PHRASE_SECS, CONFIRMATION_PAUSE_SECS, CONFIRMATION_POST_SPEECH_COOLDOWN_MS)
+        (
+            CONFIRMATION_MIN_PHRASE_SECS,
+            CONFIRMATION_PAUSE_SECS,
+            CONFIRMATION_POST_SPEECH_COOLDOWN_MS,
+        )
     } else {
         (min_phrase_secs, pause_secs, POST_SPEECH_COOLDOWN_MS)
     };
@@ -493,7 +602,7 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
     let mut total_chunks = 0usize;
     let mut chunk_buf: Vec<f32> = Vec::new();
     let mut preroll: std::collections::VecDeque<Vec<f32>> =
-    std::collections::VecDeque::with_capacity(preroll_chunks);
+        std::collections::VecDeque::with_capacity(preroll_chunks);
 
     'outer: loop {
         if is_speaking() {
@@ -514,15 +623,19 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
 
         if chunk_buf.is_empty() {
             total_chunks += 1;
-            if total_chunks >= max_chunks { break; }
+            if total_chunks >= max_chunks {
+                break;
+            }
             continue;
         }
 
-        let chunk: Vec<f32> = chunk_buf.drain(..chunk_samples.min(chunk_buf.len())).collect();
+        let chunk: Vec<f32> = chunk_buf
+            .drain(..chunk_samples.min(chunk_buf.len()))
+            .collect();
         let mono: Vec<f32> = chunk
-        .chunks(channels)
-        .map(|c| c.iter().sum::<f32>() / c.len() as f32)
-        .collect();
+            .chunks(channels)
+            .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+            .collect();
         let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len() as f32).sqrt();
 
         // Durante la finestra di cooldown NON ignoriamo del tutto l'energia:
@@ -545,7 +658,7 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
         if !phrase_started && !in_cooldown {
             let target = rms * dynamic_energy_ratio;
             threshold = threshold * (1.0 - dynamic_damping) + target * dynamic_damping;
-            threshold = threshold.max(0.005).min(0.05);
+            threshold = threshold.clamp(0.005, 0.05);
         }
 
         if rms > effective_threshold {
@@ -575,7 +688,9 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
         }
 
         total_chunks += 1;
-        if total_chunks >= max_chunks { break; }
+        if total_chunks >= max_chunks {
+            break;
+        }
     }
 
     drop(stream);
@@ -596,19 +711,20 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
     // ── Versione originale (Google STT), commentata per ripristino futuro ──
     // NB: se ripristini questo ramo, riporta anche vad_params() sopra a
     // usare le costanti GOOGLE_* invece di GROQ_*.
-     if use_stt_online() {
-       match transcribe_google(&all_samples, sample_rate) {
-        Ok(text) => Ok((text, Some(buffer_16k))),
-        Err(e) => {
-           eprintln!("⚠️ Google STT non disponibile: {}", e);
-           USE_STT_ONLINE.store(false, Ordering::Relaxed);
-           println!("📴 Google STT non raggiungibile → uso Whisper offline");
-           transcribe_whisper(&all_samples, sample_rate).map(move |text| (text, Some(buffer_16k)))
+    if use_stt_online() {
+        match transcribe_google(&all_samples, sample_rate) {
+            Ok(text) => Ok((text, Some(buffer_16k))),
+            Err(e) => {
+                eprintln!("⚠️ Google STT non disponibile: {}", e);
+                USE_STT_ONLINE.store(false, Ordering::Relaxed);
+                println!("📴 Google STT non raggiungibile → uso Whisper offline");
+                transcribe_whisper(&all_samples, sample_rate)
+                    .map(move |text| (text, Some(buffer_16k)))
+            }
         }
-       }
-     } else {
-         transcribe_whisper(&all_samples, sample_rate).map(move |text| (text, Some(buffer_16k)))
-     }
+    } else {
+        transcribe_whisper(&all_samples, sample_rate).map(move |text| (text, Some(buffer_16k)))
+    }
 
     /*if use_stt_online() {
         match transcribe_groq(&all_samples, sample_rate, groq_api_key) {
@@ -633,7 +749,7 @@ pub fn listen_for_command(_groq_api_key: &str, _tx_output: &Sender<String>) -> R
 #[allow(dead_code)]
 fn transcribe_google(samples: &[f32], sample_rate: u32) -> Result<String> {
     let api_key = std::env::var("GOOGLE_STT_KEY")
-    .map_err(|_| anyhow::anyhow!("GOOGLE_STT_KEY non impostata"))?;
+        .map_err(|_| anyhow::anyhow!("GOOGLE_STT_KEY non impostata"))?;
 
     let wav_path = std::env::temp_dir().join("assistente_stt_input.wav");
     let flac_path = std::env::temp_dir().join("assistente_stt_input.flac");
@@ -654,18 +770,23 @@ fn transcribe_google(samples: &[f32], sample_rate: u32) -> Result<String> {
     }
 
     let status = Command::new("ffmpeg")
-    .args([
-        "-loglevel", "quiet",
-        "-y",
-        "-i", wav_path.to_str().unwrap(),
-          "-ar", "16000",
-          "-ac", "1",
-          "-f", "flac",
-          flac_path.to_str().unwrap(),
-    ])
-    .stdout(Stdio::null())
-    .stderr(Stdio::null())
-    .status()?;
+        .args([
+            "-loglevel",
+            "quiet",
+            "-y",
+            "-i",
+            wav_path.to_str().unwrap(),
+            "-ar",
+            "16000",
+            "-ac",
+            "1",
+            "-f",
+            "flac",
+            flac_path.to_str().unwrap(),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
 
     if !status.success() {
         anyhow::bail!(msg("error", "flac_conversion_error"));
@@ -679,9 +800,9 @@ fn transcribe_google(samples: &[f32], sample_rate: u32) -> Result<String> {
     let audio_data = std::fs::read(&flac_path)?;
 
     let response = ureq::post(&url)
-    .timeout(Duration::from_secs(5))
-    .set("Content-Type", "audio/x-flac; rate=16000")
-    .send_bytes(&audio_data)?;
+        .timeout(Duration::from_secs(5))
+        .set("Content-Type", "audio/x-flac; rate=16000")
+        .send_bytes(&audio_data)?;
 
     let body = response.into_string()?;
 
@@ -701,9 +822,6 @@ fn transcribe_google(samples: &[f32], sample_rate: u32) -> Result<String> {
 
     Ok(String::new())
 }
-
-
-
 
 #[derive(Deserialize)]
 struct TranscriptionSegment {
@@ -821,7 +939,6 @@ fn transcribe_groq(samples: &[f32], sample_rate: u32, api_key: &str) -> Result<S
     let mut accepted_segments = 0usize;
 
     for segment in segments {
-
         let valid = segment.no_speech_prob <= MAX_NO_SPEECH_PROB
             && segment.avg_logprob >= MIN_AVG_LOGPROB
             && segment.compression_ratio <= MAX_COMPRESSION_RATIO;
@@ -836,7 +953,7 @@ fn transcribe_groq(samples: &[f32], sample_rate: u32, api_key: &str) -> Result<S
     // Nessun segmento sufficientemente affidabile:
     // NON deve arrivare né a intent.rs né all'AI Agent.
     if accepted_segments == 0 {
-         return Ok(String::new());
+        return Ok(String::new());
     }
 
     let result = accepted_text.trim().to_lowercase();
@@ -862,12 +979,12 @@ fn transcribe_whisper(samples: &[f32], sample_rate: u32) -> Result<String> {
 
     ensure_whisper_loaded();
     let guard = whisper_ctx_cell().lock().unwrap();
-    let ctx = guard.as_ref().expect("whisper context appena caricato da ensure_whisper_loaded");
+    let ctx = guard
+        .as_ref()
+        .expect("whisper context appena caricato da ensure_whisper_loaded");
     let mut state = ctx.create_state()?;
 
-    let mut params = FullParams::new(
-        SamplingStrategy::Greedy { best_of: 1 }
-    );
+    let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
 
     // Italiano
     params.set_language(Some("it"));
@@ -876,7 +993,6 @@ fn transcribe_whisper(samples: &[f32], sample_rate: u32) -> Result<String> {
     } else {
         params.set_initial_prompt(STT_VOCAB_PROMPT);
     }
-
 
     //CPU / GPU
     params.set_n_threads(n_threads());
@@ -937,32 +1053,32 @@ fn is_non_speech_output(text: &str) -> bool {
         || t.contains("sospiro")
         || t.contains("*respira*")
         || t.contains("respira")
-        {
-            return true;
-        }
+    {
+        return true;
+    }
 
-        // Frasi ricorrenti generate da Whisper in assenza di parlato reale
-        let patterns = [
-            "sottotitoli",
-            "sigla",
-            "qtss",
-            "sperrini",
-            "amara.org",
-            "untertitel",
-            "grazie per la visione",
-            "grazie della visione",
-            "grazie per aver visto",
-            "thanks for watching",
-        ];
+    // Frasi ricorrenti generate da Whisper in assenza di parlato reale
+    let patterns = [
+        "sottotitoli",
+        "sigla",
+        "qtss",
+        "sperrini",
+        "amara.org",
+        "untertitel",
+        "grazie per la visione",
+        "grazie della visione",
+        "grazie per aver visto",
+        "thanks for watching",
+    ];
 
-        if patterns.iter().any(|p| t.contains(p)) {
-            return true;
-        }
+    if patterns.iter().any(|p| t.contains(p)) {
+        return true;
+    }
 
-        // "grazie." isolato (senza altro testo) è un'allucinazione ricorrente
-        // di Whisper su respiro/rumore di fondo, non un comando reale
-        let t_bare = t.trim_end_matches(['.', '!', '?', ',']).trim();
-        matches!(t_bare, "grazie")
+    // "grazie." isolato (senza altro testo) è un'allucinazione ricorrente
+    // di Whisper su respiro/rumore di fondo, non un comando reale
+    let t_bare = t.trim_end_matches(['.', '!', '?', ',']).trim();
+    matches!(t_bare, "grazie")
 }
 
 //Questa funzione fa resampling lineare di un segnale audio: converte un array di campioni da una frequenza di campionamento (from_rate) a un'altra (to_rate), ad esempio da 44100 Hz a 16000 Hz.
@@ -1011,9 +1127,9 @@ fn calibrate_threshold(
 
     while let Ok(samples) = rx.try_recv() {
         let mono: Vec<f32> = samples
-        .chunks(channels)
-        .map(|c| c.iter().sum::<f32>() / c.len() as f32)
-        .collect();
+            .chunks(channels)
+            .map(|c| c.iter().sum::<f32>() / c.len() as f32)
+            .collect();
 
         all.extend(mono);
     }
@@ -1022,16 +1138,11 @@ fn calibrate_threshold(
         return 0.01;
     }
 
-    let rms = (
-        all.iter()
-        .map(|s| s * s)
-        .sum::<f32>()
-        / all.len() as f32
-    ).sqrt();
+    let rms = (all.iter().map(|s| s * s).sum::<f32>() / all.len() as f32).sqrt();
 
     let soglia_raw = rms * threshold_factor;
 
-    soglia_raw.max(0.006).min(0.02)
+    soglia_raw.clamp(0.006, 0.02)
 }
 
 /// Costruisce lo stream di input gestendo i diversi formati campione (f32/i16/u16)
@@ -1046,9 +1157,16 @@ fn build_stream(
     let stream = match config.sample_format() {
         SampleFormat::F32 => device.build_input_stream(
             &cfg,
-            move |data: &[f32], _| { let _ = tx.send(data.to_vec()); },
-                                                       |e| eprintln!("{}", msg("error", "audio_stream_error").replace("{e}", &e.to_string())),
-                                                       None,
+            move |data: &[f32], _| {
+                let _ = tx.send(data.to_vec());
+            },
+            |e| {
+                eprintln!(
+                    "{}",
+                    msg("error", "audio_stream_error").replace("{e}", &e.to_string())
+                )
+            },
+            None,
         )?,
         SampleFormat::I16 => {
             let tx2 = tx.clone();
@@ -1058,8 +1176,13 @@ fn build_stream(
                     let f: Vec<f32> = data.iter().map(|&s| s as f32 / i16::MAX as f32).collect();
                     let _ = tx2.send(f);
                 },
-                |e| eprintln!("{}", msg("error", "audio_stream_error").replace("{e}", &e.to_string())),
-                                      None,
+                |e| {
+                    eprintln!(
+                        "{}",
+                        msg("error", "audio_stream_error").replace("{e}", &e.to_string())
+                    )
+                },
+                None,
             )?
         }
         SampleFormat::U16 => {
@@ -1067,13 +1190,19 @@ fn build_stream(
             device.build_input_stream(
                 &cfg,
                 move |data: &[u16], _| {
-                    let f: Vec<f32> = data.iter()
-                    .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
-                    .collect();
+                    let f: Vec<f32> = data
+                        .iter()
+                        .map(|&s| (s as f32 / u16::MAX as f32) * 2.0 - 1.0)
+                        .collect();
                     let _ = tx3.send(f);
                 },
-                |e| eprintln!("{}", msg("error", "audio_stream_error").replace("{e}", &e.to_string())),
-                                      None,
+                |e| {
+                    eprintln!(
+                        "{}",
+                        msg("error", "audio_stream_error").replace("{e}", &e.to_string())
+                    )
+                },
+                None,
             )?
         }
         _ => anyhow::bail!(msg("error", "audio_format_unsupported")),

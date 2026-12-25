@@ -7,7 +7,6 @@ use std::sync::{Mutex, OnceLock};
 
 static IS_SPEAKING: AtomicBool = AtomicBool::new(false);
 
-
 // ─── UI hook: canale + botname, impostati una volta da main.rs ─────────────
 static UI_SENDER: OnceLock<Mutex<Option<Sender<String>>>> = OnceLock::new();
 static BOTNAME: OnceLock<String> = OnceLock::new();
@@ -46,16 +45,17 @@ pub fn is_speaking() -> bool {
 pub fn detect_tts_mode(_online: bool) -> String {
     let messages = crate::config::load_messages().ok();
     let leggi = |chiave: &str| -> String {
-        messages.as_ref()
+        messages
+            .as_ref()
             .and_then(|m| m.other_messages[chiave].as_str().map(|s| s.to_string()))
             .unwrap_or_else(|| format!("[missing: other_messages.{}]", chiave))
     };
     //if online {
-       // println!("🔊 {}", leggi("tts_mode_google_log"));
-       //leggi("tts_mode_google_label")
-   // } else {
-        println!("🔊 {}", leggi("tts_mode_piper_log"));
-        leggi("tts_mode_piper_label")
+    // println!("🔊 {}", leggi("tts_mode_google_log"));
+    //leggi("tts_mode_google_label")
+    // } else {
+    println!("🔊 {}", leggi("tts_mode_piper_log"));
+    leggi("tts_mode_piper_label")
     //}
 }
 
@@ -84,7 +84,6 @@ fn expand_home(path: String) -> String {
     path
 }
 
-
 fn piper_bin() -> String {
     let path = PIPER_BIN
         .get()
@@ -100,9 +99,7 @@ fn piper_model() -> String {
         .get()
         .and_then(|o| o.clone())
         .or_else(|| std::env::var("ASSISTENTE_PIPER_MODEL").ok())
-        .unwrap_or_else(|| {
-            "~/.local/share/assistente/piper/voce_marco.onnx".to_string()
-        });
+        .unwrap_or_else(|| "~/.local/share/assistente/piper/voce_marco.onnx".to_string());
 
     expand_home(path)
 }
@@ -137,9 +134,7 @@ fn speak_google(text: &str) -> Result<()> {
             "https://translate.google.com/translate_tts?ie=UTF-8&q={}&tl=it&client=tw-ob",
             encoded
         );
-        let response = ureq::get(&url)
-            .set("User-Agent", "Mozilla/5.0")
-            .call()?;
+        let response = ureq::get(&url).set("User-Agent", "Mozilla/5.0").call()?;
         let mut reader = response.into_reader();
         let mut audio_bytes = Vec::new();
         std::io::Read::read_to_end(&mut reader, &mut audio_bytes)?;
@@ -153,15 +148,15 @@ fn speak_google(text: &str) -> Result<()> {
     Ok(())
 }
 
-
-
 /// TTS tramite Piper
 fn speak_piper(text: &str) -> Result<()> {
     let wav_path = std::env::temp_dir().join("assistente_tts_output.wav");
 
     let mut child = std::process::Command::new(piper_bin())
-        .arg("--model").arg(piper_model())
-        .arg("--output_file").arg(&wav_path)
+        .arg("--model")
+        .arg(piper_model())
+        .arg("--output_file")
+        .arg(&wav_path)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
@@ -188,7 +183,6 @@ fn speak_piper(text: &str) -> Result<()> {
     let _ = std::fs::remove_file(&wav_path);
     Ok(())
 }
-
 
 /// Suddivide il testo in chunk da max `max_len` caratteri, spezzando su spazi
 /// (necessario solo per Google, che ha un limite ~200 caratteri per richiesta)
