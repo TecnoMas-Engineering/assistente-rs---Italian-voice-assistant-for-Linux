@@ -1,0 +1,6 @@
+/target
+/packaging/models
+/src-cp
+/data/bookmarks
+/data/listaprogrammi
+.env

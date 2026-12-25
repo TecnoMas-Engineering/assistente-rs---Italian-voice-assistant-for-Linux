@@ -22,16 +22,19 @@ assets = [
     ["target/release/libonnxruntime.so", "usr/lib/assistente-rs/libonnxruntime.so", "644"],
 
     ["packaging/assistente-rs.desktop", "usr/share/applications/assistente-rs.desktop", "644"],
+    ["packaging/icon.png", "usr/share/pixmaps/assistente-rs.png", "644"],
 
     ["config/config.json", "usr/share/assistente-rs/config/config.json", "644"],
     ["config/messages_it.json", "usr/share/assistente-rs/config/messages_it.json", "644"],
 
-    ["data/*", "usr/share/assistente-rs/data/", "644"],
+    ["data/stations.json", "usr/share/assistente-rs/data/stations.json", "644"],
     ["ui/*", "usr/share/assistente-rs/ui/", "644"],
 
-    # Percorsi assoluti per i file di Piper e Whisper
-    ["/home/riccardo/.local/share/assistente/piper/*", "usr/share/assistente-rs/models/piper/", "644"],
-    ["/home/riccardo/.local/share/assistente/whisper/*", "usr/share/assistente-rs/models/whisper/", "644"]
+    # Modelli da mettere in packaging/models (non sono nel repository): packaging/postinst
+    # li copia nelle home. Whisper non e' incluso, il programma lo scarica da solo.
+    ["packaging/models/piper/voce_marco.onnx", "usr/share/assistente-rs/models/piper/", "644"],
+    ["packaging/models/piper/voce_marco.onnx.json", "usr/share/assistente-rs/models/piper/", "644"],
+    ["packaging/models/speaker-id/wespeaker_en_voxceleb_CAM++.onnx", "usr/share/assistente-rs/models/speaker-id/", "644"]
 
 ]
 

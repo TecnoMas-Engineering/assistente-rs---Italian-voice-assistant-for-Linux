@@ -99,7 +99,7 @@ fn piper_model() -> String {
         .get()
         .and_then(|o| o.clone())
         .or_else(|| std::env::var("ASSISTENTE_PIPER_MODEL").ok())
-        .unwrap_or_else(|| "~/.local/share/assistente/piper/voce_marco.onnx".to_string());
+        .unwrap_or_else(|| "~/.local/share/assistente-rs/piper/voce_marco.onnx".to_string());
 
     expand_home(path)
 }

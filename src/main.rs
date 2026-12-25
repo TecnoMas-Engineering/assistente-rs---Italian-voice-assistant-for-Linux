@@ -156,6 +156,17 @@ fn main() -> Result<()> {
     let path_programmi = app_dir.join("listaprogrammi");
     let path_bookmarks = app_dir.join("bookmarks");
     let path_stations = app_dir.join("stations.json");
+    // Primo avvio: copia l'elenco delle stazioni radio fornito con il programma
+    if !path_stations.exists() {
+        for origine in [
+            "/usr/share/assistente-rs/data/stations.json",
+            "data/stations.json",
+        ] {
+            if std::fs::copy(origine, &path_stations).is_ok() {
+                break;
+            }
+        }
+    }
 
     let gen_programmi = path_programmi.to_string_lossy().to_string();
     let gen_bookmarks = path_bookmarks.to_string_lossy().to_string();
