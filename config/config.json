@@ -8,7 +8,7 @@
   "piper_bin": "~/.local/bin/piper",
   "piper_model": "~/.local/share/assistente-rs/piper/voce_marco.onnx",
   "sleep_time": 30,
+  "speaker_id_model": "~/.local/share/assistente-rs/speaker-id/wespeaker_en_voxceleb_CAM++.onnx",
   "wakeword": "marco",
-  "whisper_model": "~/.local/share/assistente-rs/whisper/ggml-medium.bin",
-  "speaker_id_model": "~/.local/share/assistente-rs/speaker-id/wespeaker_en_voxceleb_CAM++.onnx"
+  //"whisper_model": "~/.local/share/assistente-rs/whisper/ggml-medium.bin"
 }

@@ -1,27 +1,68 @@
 #!/bin/sh
 set -e
 
-# Registra le librerie native di assistente-rs
-echo "/usr/lib/assistente-rs" > /etc/ld.so.conf.d/assistente-rs.conf
-ldconfig
-
-# Autostart XDG di sistema (attivo per tutti gli utenti che non lo disabilitano da KDE)
+# Autostart XDG di sistema
 mkdir -p /etc/xdg/autostart
-ln -sf /usr/share/applications/assistente-rs.desktop /etc/xdg/autostart/assistente-rs.desktop
+ln -sf /usr/share/applications/assistente-rs.desktop \
+    /etc/xdg/autostart/assistente-rs.desktop
 
-# Prepara le cartelle dati dell'utente reale che ha lanciato l'installazione.
-# dpkg/apt girano come root, quindi $HOME qui è quello di root: risolviamo
-# l'utente reale da SUDO_USER (sudo apt install...), con fallback al primo
-# utente "umano" (UID 1000-59999) se SUDO_USER non è impostata.
-REAL_USER="${SUDO_USER:-$(getent passwd | awk -F: '$3>=1000 && $3<60000 {print $1; exit}')}"
-if [ -n "$REAL_USER" ]; then
-    REAL_HOME=$(getent passwd "$REAL_USER" | cut -d: -f6)
-    if [ -n "$REAL_HOME" ] && [ -d "$REAL_HOME" ]; then
-        mkdir -p "$REAL_HOME/.local/share/assistente-rs/whisper"
-        mkdir -p "$REAL_HOME/.local/share/assistente-rs/piper"
-        mkdir -p "$REAL_HOME/.local/share/assistente-rs/speaker-id"
-        chown -R "$REAL_USER:$REAL_USER" "$REAL_HOME/.local/share/assistente-rs"
+# Installazione modelli AI nelle directory personali degli utenti
+for USER_ENTRY in $(getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 {print $1 ":" $3 ":" $4 ":" $6}'); do
+    USER_NAME="${USER_ENTRY%%:*}"
+    REST="${USER_ENTRY#*:}"
+    USER_UID="${REST%%:*}"
+    REST="${REST#*:}"
+    USER_GID="${REST%%:*}"
+    USER_HOME="${REST#*:}"
+
+    # Salta directory home non valide
+    [ -d "$USER_HOME" ] || continue
+
+    BASE_DIR="$USER_HOME/.local/share/assistente-rs"
+
+    # Directory dei modelli
+    install -d -o "$USER_UID" -g "$USER_GID" -m 0755 \
+        "$BASE_DIR/piper" \
+        "$BASE_DIR/whisper" \
+        "$BASE_DIR/speaker-id"
+
+    # Whisper NON viene copiato: l'app lo scarica da sola al primo avvio con
+    # connessione in $BASE_DIR/whisper/ (vedi scarica_whisper_se_manca).
+
+    # Copia soltanto i modelli mancanti, senza sovrascrivere quelli esistenti
+    for MODEL in \
+        "piper/voce_marco.onnx" \
+        "piper/voce_marco.onnx.json" \
+        "speaker-id/wespeaker_en_voxceleb_CAM++.onnx"
+    do
+        SOURCE="/usr/share/assistente-rs/models/$MODEL"
+        DEST="$BASE_DIR/$MODEL"
+
+        if [ -f "$SOURCE" ] && [ ! -e "$DEST" ]; then
+            install -o "$USER_UID" -g "$USER_GID" -m 0644 \
+                "$SOURCE" "$DEST"
+        fi
+    done
+done
+
+# Regola sudoers NOPASSWD per gli aggiornamenti di sistema
+SUDOERS_DEST="/etc/sudoers.d/assistente"
+
+if command -v visudo >/dev/null 2>&1; then
+    TMP="$(mktemp)"
+
+    cat > "$TMP" <<'EOF'
+%sudo ALL=(root) NOPASSWD: /usr/bin/pkgcli upgrade -y, /usr/bin/apt update, /usr/bin/apt upgrade -y, /usr/bin/apt dist-upgrade -y
+EOF
+
+    if visudo -cf "$TMP" >/dev/null 2>&1; then
+        mkdir -p /etc/sudoers.d
+        install -m 0440 -o root -g root "$TMP" "$SUDOERS_DEST"
+    else
+        echo "assistente-rs: regola sudoers non valida, non installata" >&2
     fi
+
+    rm -f "$TMP"
 fi
 
 exit 0

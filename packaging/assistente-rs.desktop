@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Assistente
+Name=assistente-rs
 Comment=Assistente vocale offline (Rust)
 Exec=/usr/bin/assistente-rs
 Icon=assistente-rs
