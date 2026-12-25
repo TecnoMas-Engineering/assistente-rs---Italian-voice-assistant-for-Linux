@@ -23,6 +23,31 @@ Window {
     // "python" o "rust" — impostata dal backend come context property (vedi sotto)
     property color accentColor: "#CE7B32" //: "#3776AB"
 
+    // Le righe che iniziano con questo marcatore (aggiunto da radio.rs per i
+    // preferiti) vengono mostrate in giallo; tutto il resto resta bianco.
+    readonly property string marcatorePreferito: "\u2605 "
+    readonly property string marcatoreTitoloPreferiti: "\u2606 "
+    readonly property string coloreSpecialePreferito: "#FFD700"
+
+    function formattaTesto(raw) {
+        if (!raw)
+            return ""
+        var righe = raw.split("\n")
+        var out = []
+        for (var i = 0; i < righe.length; ++i) {
+            var r = righe[i]
+            var titolo = r.startsWith(marcatoreTitoloPreferiti)
+            if (titolo)
+                r = r.substring(marcatoreTitoloPreferiti.length)
+            var preferito = titolo || r.startsWith(marcatorePreferito)
+            r = r.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            if (preferito)
+                r = "<span style=\"color:" + coloreSpecialePreferito + "\">" + r + "</span>"
+            out.push(r)
+        }
+        return out.join("<br>")
+    }
+
     x: windowSettings.savedX
     y: windowSettings.savedY
     width: Math.max(testo.contentWidth + 20, 150)  // Larghezza minima 150
@@ -80,7 +105,8 @@ Window {
             TextArea {
                 objectName: "testo"
                 id: testo
-                text: processManager.testo
+                text: formattaTesto(processManager.testo)
+                textFormat: TextEdit.RichText
                 color: "white"
                 font.bold: true
                 font.pointSize: 12
