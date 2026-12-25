@@ -1,6 +1,7 @@
 /target
 /packaging/models
 /src-cp
+/.cargo
 /data/bookmarks
 /data/listaprogrammi
 .env
